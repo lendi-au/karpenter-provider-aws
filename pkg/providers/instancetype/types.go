@@ -89,13 +89,14 @@ func (d *DefaultResolver) CacheKey(nodeClass NodeClass) string {
 	capacityReservationHash, _ := hashstructure.Hash(nodeClass.CapacityReservations(), hashstructure.FormatV2, nil)
 	networkInterfaceHash, _ := hashstructure.Hash(nodeClass.NetworkInterfaces(), hashstructure.FormatV2, &hashstructure.HashOptions{SlicesAsSets: true})
 	return fmt.Sprintf(
-		"%016x-%016x-%016x-%016x-%s-%s",
+		"%016x-%016x-%016x-%016x-%s-%s%s",
 		kcHash,
 		blockDeviceMappingsHash,
 		capacityReservationHash,
 		networkInterfaceHash,
 		lo.FromPtr((*string)(nodeClass.InstanceStorePolicy())),
 		nodeClass.AMIFamily(),
+		nitroSandboxCacheKey(nodeClass),
 	)
 }
 
@@ -144,7 +145,7 @@ func (d *DefaultResolver) Resolve(ctx context.Context, info ec2types.InstanceTyp
 			fmt.Errorf("resolving blockDeviceMappings, %w", err),
 			"instance-type", info.InstanceType)
 	}
-	return NewInstanceType(
+	it := NewInstanceType(
 		ctx,
 		info,
 		d.region,
@@ -163,7 +164,11 @@ func (d *DefaultResolver) Resolve(ctx context.Context, info ec2types.InstanceTyp
 		lo.Filter(nodeClass.CapacityReservations(), func(cr v1.CapacityReservation, _ int) bool {
 			return cr.InstanceType == string(info.InstanceType)
 		}),
-	), nil
+	)
+	if slots := nitroSandboxSlots(nodeClass, info); slots > 0 {
+		it.Capacity[nitroSandboxResource] = *resource.NewQuantity(slots, resource.DecimalSI)
+	}
+	return it, nil
 }
 
 // evaluateResourceExpressions validates the kubeReserved and systemReserved CEL expressions for the given
